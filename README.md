@@ -1,204 +1,113 @@
-# Live IV Surface
+# Live Implied Volatility Surface
 
-Real-time implied volatility surface visualization using Interactive Brokers market data.
+A Python tool that streams live option data from Interactive Brokers and draws the implied volatility (IV) surface of a US equity or ETF in real time, together with the front-month volatility skew.
 
----
+![Demo of the volatility surface](docs/demo.gif)
 
-## Overview
+*The GIF runs in demo mode on a synthetic surface (see [Demo mode](#demo-mode)), so it can be reproduced without market data. With an Interactive Brokers connection the same views are fed by live option quotes.*
 
-This project connects to the Interactive Brokers API through TWS or IB Gateway, streams live option market data, computes implied volatilities, and displays a continuously updating volatility surface.
+## What it does
 
-The application is designed as a lightweight and modular framework for experimenting with:
+- Connects to Interactive Brokers (TWS or IB Gateway) through the official `ibapi` client.
+- Resolves the underlying (default **SPY**), reads its spot price and downloads the full option chain.
+- Selects the **10 nearest expirations** and all **strikes within ±5% of spot**.
+- Streams market data for each contract and collects the implied volatility computed by IB's option model.
+- Refreshes every 0.5 seconds:
+  - a **3D surface**: IV as a function of strike and expiration;
+  - a **2D skew chart** for the nearest expiration, with the spot price marked.
+- A **Lock / Unlock** button freezes the picture so you can rotate and inspect it while data keeps arriving.
+- A **demo mode** runs the same app offline on a synthetic surface.
 
-- Live options market data
-- Implied volatility analysis
-- Volatility surface visualization
-- Real-time quantitative finance workflows
+## How it works
 
-The default underlying asset is `SPY`, but any optionable symbol supported by Interactive Brokers can be used.
+| Step | Detail |
+| --- | --- |
+| Contract selection | Out-of-the-money options only: puts below spot, calls at or above spot. OTM options are the more liquid side of the chain and are the usual choice for building a surface. |
+| Implied volatility | Taken from IB's `tickOptionComputation` callback (tick type 13, generic tick list `106`). The IV is computed by Interactive Brokers' model, not re-derived locally. |
+| Grid | Quotes are pivoted into an expiration × strike grid with pandas. Missing points are filled by linear interpolation across expirations, then forward/back fill at the edges. |
+| Threading | The IB event loop runs in a background thread; the plotting loop reads a snapshot of the shared IV dictionary on each refresh. |
 
----
+## Project structure
 
-## Features
-
-- Live connection to Interactive Brokers API
-- Real-time option chain data streaming
-- Dynamic implied volatility surface plotting
-- Modular architecture for easy extension
-- Simple configuration and startup
-- Lightweight implementation focused on clarity
-
----
+```
+main.py                  Entry point: starts the API for SPY and opens the live plot
+live_ivs/
+├── api_setup.py         Connection, contract resolution, option chain filtering, market data requests
+├── api_callbacks.py     EWrapper/EClient subclass: callbacks and shared live state
+├── contracts.py         Helpers to build stock and option contracts
+├── plot.py              Grid building, 3D surface, front-month skew and lock button
+└── demo.py              Synthetic IV feed for the offline demo
+scripts/
+└── make_demo_gif.py     Renders docs/demo.gif from the demo feed
+tests/
+└── test_connection.py   Manual diagnostic script for the IB connection
+```
 
 ## Requirements
 
-Before running the project, make sure you have:
-
 - Python 3.10+
-- An Interactive Brokers account
-- Either:
-  - Trader Workstation (TWS)
-  - IB Gateway
-- Market data subscriptions enabled for the instruments you want to use
-- API access enabled in TWS / Gateway
+- For live data: an Interactive Brokers account (a paper trading account works) with TWS or IB Gateway running
+- Market data subscriptions for the options you want to see. For US options such as SPY this is mainly **OPRA (US Options Exchanges)**; without it the API returns error `10089`.
 
----
-
-## Installation
-
-Clone the repository and install the dependencies:
+## Setup
 
 ```bash
-git clone <your-repository-url>
-cd <your-project-folder>
-
+git clone https://github.com/Lorenzo3dv/live_volatily_surface.git
+cd live_volatily_surface
 python3 -m pip install -r requirements.txt
 ```
 
----
+In TWS go to **Edit → Global Configuration → API → Settings** and enable:
 
-## Interactive Brokers Setup
+- *Enable ActiveX and Socket Clients*
+- *Allow connections from localhost only*
 
-Start either:
+The app connects to `127.0.0.1:7497` (the default paper trading port). For a live account TWS usually listens on `7496`: change the port in `live_ivs/api_setup.py`.
 
-- Trader Workstation (TWS)
-- IB Gateway
-
-Then enable API access:
-
-### TWS Settings
-
-Go to:
-
-```text
-Edit → Global Configuration → API → Settings
-```
-
-Enable:
-
-- ✅ Enable ActiveX and Socket Clients
-- ✅ Allow connections from localhost only
-
-Use the default paper trading port:
-
-```text
-7497
-```
-
-For live trading accounts, the default port is usually:
-
-```text
-7496
-```
-
----
-
-## Market Data Permissions
-
-To receive live option data, you must have the appropriate market data subscriptions enabled in Interactive Brokers.
-
-For U.S. equity options (such as SPY), the most important subscription is typically:
-
-```text
-OPRA (US Options Exchanges)
-```
-
-You may also need:
-
-```text
-US Securities Snapshot and Futures Value Bundle
-```
-
-depending on your account configuration.
-
-Without the required subscriptions, the API may return errors such as:
-
-```text
-Error 10089:
-Requested market data requires additional subscription for API.
-```
-
----
-
-## Running the Application
-
-Launch the application with:
+## Usage
 
 ```bash
 python3 main.py
 ```
 
-The default underlying symbol is configured in:
-
-```text
-main.py
-```
-
-Example:
-
-```python
-SYMBOL = "SPY"
-```
-
----
-
-## Project Structure
-
-```text
-main.py
-│
-├── live_ivs/
-│   ├── api_setup.py
-│   │   IB connection setup and market data requests
-│   │
-│   ├── api_callbacks.py
-│   │   IB API callbacks and shared live data state
-│   │
-│   ├── contracts.py
-│   │   Contract factory helpers
-│   │
-│   └── plot.py
-│       Live implied volatility surface plotting
-│
-└── tests/
-    └── test_connection.py
-        Manual IB connection diagnostic script
-```
-
----
-
-## Example Workflow
-
-1. Start TWS or IB Gateway
-2. Verify API access is enabled
-3. Ensure market data subscriptions are active
-4. Run:
+The window opens after about 10 seconds, once the first quotes have arrived, and keeps updating. To use another underlying:
 
 ```bash
-python3 main.py
+python3 main.py --symbol QQQ
 ```
 
-5. The live implied volatility surface window will appear and update in real time
+To check the connection alone, run `python3 tests/test_connection.py`.
 
----
+## Demo mode
 
-## Future Improvements
+No IB account? Run the app on a synthetic surface:
 
-Possible extensions for the project:
+```bash
+python3 main.py --demo
+```
 
-- Volatility smile analysis
-- Surface interpolation and smoothing
-- Greeks computation
-- Historical volatility comparison
-- Local volatility calibration
-- SABR / SVI fitting
-- Multi-underlying support
-- Export to CSV / database
-- Dash or web dashboard integration
+The demo feed (`live_ivs/demo.py`) builds a surface with the typical shape of an equity-index surface: implied vol rising with maturity, a negative skew that flattens for longer expiries and a mild smile, with small random moves on every refresh. The numbers are made up and only show how the app behaves. To regenerate the GIF:
 
----
+```bash
+python3 scripts/make_demo_gif.py
+```
+
+## Limitations
+
+- IV comes from IB's model, so the surface depends on IB's pricing assumptions (dividends, rates, exercise style).
+- The strike window (±5%) and number of expirations (10) are fixed in the code.
+- Interpolation is linear and only across expirations; there is no arbitrage-free smoothing.
+- Live data requires an IB connection and data subscriptions; without them only the synthetic demo runs.
+
+## Roadmap
+
+- Compute IV locally by inverting Black-Scholes from bid/ask mid prices, and compare with IB's values
+- Fit a parametric smile per expiration (SVI or SABR) and check for calendar and butterfly arbitrage
+- Plot the surface against moneyness and time to maturity instead of raw strike and expiry
+- Greeks surfaces (delta, vega)
+- Record real snapshots and replay them in demo mode
+- Command-line options for strike window and number of expirations
 
 ## Disclaimer
 
-This project is for educational and research purposes only.  
-It is not intended for trading or investment advice.
+For educational and research purposes only. Not trading or investment advice.
